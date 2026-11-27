@@ -77,16 +77,35 @@ confirmation. A deposit is returned once it reaches the depth its asset needs,
 and never returned again, no matter how often the source keeps reporting the
 same transfer. Transfers that are still too shallow wait in `watcher.pending`.
 
+## The watched set
+
 Addresses are matched exactly after stripping surrounding whitespace, and a
 source that answers with more than it was asked for is filtered: a transfer to
 an address you are not watching is dropped rather than credited.
 
-The watched set may shrink between runs. A watcher resumed with an address
-removed still asks the source about every address holding a pending or
-revertible entry, so those entries confirm or settle on their own terms instead
-of reverting for want of an answer. A payment arriving on a retired address is
-still not credited, and once its last entry settles the address drops out of
-the query.
+The set also moves while the watcher runs, which is what a wallet deriving a
+fresh address per customer needs:
+
+```python
+watcher.watch("addr-3", "addr-4")   # credited from the next poll on
+watcher.unwatch("addr-1")           # no new credits on it
+```
+
+Both return the resulting set, both strip whitespace and ignore blanks, and
+both take effect on the next poll. A newly watched address is read from the
+same floor as every other, so it is seen from the range the poll was going to
+read anyway rather than from the start of the chain; point a watcher at
+`start_height` if you need history. Retiring the last address is refused, the
+way an empty set is at construction: a watcher with nothing to watch would drop
+whatever it still holds.
+
+The set may also shrink between runs, because it is not part of the snapshot —
+it is handed to the constructor every time. A watcher that retired an address,
+by `unwatch` or by resuming with a shorter list, still asks the source about
+every address holding a pending or revertible entry, so those entries confirm
+or settle on their own terms instead of reverting for want of an answer. A
+payment arriving on a retired address is still not credited, and once its last
+entry settles the address drops out of the query.
 
 ## The depth policy
 

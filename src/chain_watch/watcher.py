@@ -24,6 +24,12 @@ class PollResult:
         return bool(self.confirmed or self.reverted)
 
 
+def _clean(addresses: Iterable[str]) -> set[str]:
+    cleaned = {address.strip() for address in addresses}
+    cleaned.discard("")
+    return cleaned
+
+
 class DepositWatcher:
     """Turn raw transfers from a chain source into deposits.
 
@@ -41,10 +47,11 @@ class DepositWatcher:
     That height is kept as :attr:`last_since_height`, so a caller can see how
     far back a poll actually reached rather than deriving it from the window.
     The query carries the watched addresses plus every address still holding a
-    pending or revertible entry, so an address dropped from the watched set is
-    followed until its entries settle instead of losing them to an answer that
-    was never asked about it. Payments arriving on such an address are not
-    credited; only the entries already held are followed.
+    pending or revertible entry, so an address dropped from the watched set —
+    by :meth:`unwatch` or by resuming with a shorter list — is followed until
+    its entries settle instead of losing them to an answer that was never
+    asked about it. Payments arriving on such an address are not credited;
+    only the entries already held are followed.
 
     A chain can also take blocks back. While a deposit is still inside the
     reorg window, its block is checked against what the source reports now; if
@@ -81,8 +88,7 @@ class DepositWatcher:
         floor instead would drop the floor of a resumed watcher to zero and
         widen every read below the height the snapshot was taken from.
         """
-        watched = {address.strip() for address in addresses}
-        watched.discard("")
+        watched = _clean(addresses)
         if not watched:
             raise ValueError("at least one address is required")
         if state is not None:
@@ -116,6 +122,33 @@ class DepositWatcher:
     @property
     def addresses(self) -> frozenset[str]:
         return frozenset(self._addresses)
+
+    def watch(self, *addresses: str) -> frozenset[str]:
+        """Add ``addresses`` to the watched set and return the new set.
+
+        A newly watched address is read from the same floor as every other, so
+        the next poll sees it from the range it was going to read anyway, not
+        from the start of the chain. Nothing already held changes.
+        """
+        self._addresses |= _clean(addresses)
+        return self.addresses
+
+    def unwatch(self, *addresses: str) -> frozenset[str]:
+        """Drop ``addresses`` from the watched set and return the new set.
+
+        Entries already held on a dropped address are followed until they
+        confirm, revert or settle, the way they are for a watcher resumed with
+        a shorter list. New payments arriving on it are not credited.
+
+        Retiring the last address is refused, as an empty set is at
+        construction: a watcher with nothing to watch would drop whatever it
+        still holds.
+        """
+        remaining = self._addresses - _clean(addresses)
+        if not remaining:
+            raise ValueError("at least one address is required")
+        self._addresses = remaining
+        return self.addresses
 
     @property
     def policy(self) -> ConfirmationPolicy:
