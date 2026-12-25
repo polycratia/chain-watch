@@ -20,6 +20,7 @@ import pytest
 
 from chain_watch import (
     ConfirmationPolicy,
+    Deposit,
     DepositWatcher,
     InvalidState,
     WatcherState,
@@ -29,6 +30,12 @@ from scripted_chain import ScriptedChain, pay
 
 def keys(deposits):
     return [deposit.key for deposit in deposits]
+
+
+def mined_transfer(tx_id):
+    chain = ScriptedChain()
+    chain.mine(pay(tx_id))
+    return chain.transfers(addresses=["addr-1"], since_height=0)[0]
 
 
 def test_the_read_height_is_what_the_source_was_asked_for():
@@ -488,3 +495,56 @@ def test_a_snapshot_holding_an_unusable_transfer_is_refused():
 
     with pytest.raises(InvalidState):
         WatcherState.from_dict({**data, "settled": [["tx-a"]]})
+
+
+def test_a_snapshot_with_a_key_both_pending_and_settled_is_refused():
+    transfer = mined_transfer("tx-a")
+    state = WatcherState(pending=(transfer,), settled=(transfer.key,))
+
+    with pytest.raises(InvalidState, match="tx-a.*pending and settled"):
+        WatcherState.from_dict(state.to_dict())
+
+
+def test_a_snapshot_with_a_key_both_reported_and_settled_is_refused():
+    transfer = mined_transfer("tx-a")
+    deposit = Deposit(transfer=transfer, confirmations=1)
+    state = WatcherState(reported=(deposit,), settled=(transfer.key,))
+
+    with pytest.raises(InvalidState, match="tx-a.*reported and settled"):
+        WatcherState.from_dict(state.to_dict())
+
+
+def test_a_snapshot_with_a_key_both_pending_and_reported_is_refused():
+    transfer = mined_transfer("tx-a")
+    deposit = Deposit(transfer=transfer, confirmations=1)
+    state = WatcherState(pending=(transfer,), reported=(deposit,))
+
+    with pytest.raises(InvalidState, match="tx-a.*pending and reported"):
+        WatcherState.from_dict(state.to_dict())
+
+
+def test_a_snapshot_listing_a_settled_key_twice_is_refused():
+    state = WatcherState(settled=(("tx-a", 0), ("tx-b", 0), ("tx-a", 0)))
+
+    with pytest.raises(InvalidState, match="tx-a.*twice in settled"):
+        WatcherState.from_dict(state.to_dict())
+
+
+def test_a_snapshot_with_a_negative_height_is_refused():
+    with pytest.raises(InvalidState, match="start_height"):
+        WatcherState.from_dict(WatcherState(start_height=-1).to_dict())
+
+    with pytest.raises(InvalidState, match="last_tip"):
+        WatcherState.from_dict(WatcherState(last_tip=-1).to_dict())
+
+
+def test_a_snapshot_holding_each_key_once_round_trips():
+    state = WatcherState(
+        start_height=1,
+        pending=(mined_transfer("tx-a"),),
+        reported=(Deposit(transfer=mined_transfer("tx-b"), confirmations=2),),
+        settled=(("tx-c", 0), ("tx-c", 1)),
+        last_tip=2,
+    )
+
+    assert WatcherState.from_dict(json.loads(json.dumps(state.to_dict()))) == state

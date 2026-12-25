@@ -326,7 +326,10 @@ What a restored snapshot decides, and what it leaves to the next poll, is
 above under resume semantics. `to_dict()` is JSON-ready, with amounts as
 strings so no decimal is rounded on the way out and back; `from_dict()` checks
 the version and raises `InvalidState` on anything it cannot read, instead of
-resuming from a snapshot it half understood.
+resuming from a snapshot it half understood. A snapshot that holds a key in two
+places, across `pending`, `reported` and `settled` or twice within one of them,
+is refused with `InvalidState` too, because resuming from it could notify the
+same deposit again.
 
 Where the snapshot is written decides what the whole pipeline delivers:
 

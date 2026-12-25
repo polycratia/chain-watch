@@ -35,6 +35,13 @@ def _as_int(value: object, label: str) -> int:
     return value
 
 
+def _as_height(value: object, label: str) -> int:
+    height = _as_int(value, label)
+    if height < 0:
+        raise InvalidState(f"{label} must not be negative: {height}")
+    return height
+
+
 def _as_str(value: object, label: str) -> str:
     if not isinstance(value, str):
         raise InvalidState(f"{label} must be a string: {value!r}")
@@ -114,6 +121,24 @@ def _key_from_list(value: object) -> DepositKey:
     return (_as_str(pair[0], "tx_id"), _as_int(pair[1], "output_index"))
 
 
+def _refuse_repeated_keys(state: WatcherState) -> None:
+    holders: dict[DepositKey, str] = {}
+    for name, keys in (
+        ("pending", [transfer.key for transfer in state.pending]),
+        ("reported", [deposit.key for deposit in state.reported]),
+        ("settled", state.settled),
+    ):
+        for key in keys:
+            holder = holders.get(key)
+            if holder == name:
+                raise InvalidState(f"deposit key {key!r} appears twice in {name}")
+            if holder is not None:
+                raise InvalidState(
+                    f"deposit key {key!r} appears in both {holder} and {name}"
+                )
+            holders[key] = name
+
+
 @dataclass(frozen=True, slots=True)
 class WatcherState:
     """Everything a watcher remembers between polls.
@@ -148,15 +173,19 @@ class WatcherState:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> WatcherState:
-        """Read back what :meth:`to_dict` wrote."""
+        """Read back what :meth:`to_dict` wrote.
+
+        A key held in more than one place is refused: resuming from it could
+        notify a deposit that was already notified.
+        """
         payload = _as_mapping(data, "state")
         version = _as_int(_field(payload, "version", "state"), "version")
         if version != STATE_VERSION:
             raise InvalidState(f"unsupported state version: {version}")
         last_tip = _field(payload, "last_tip", "state")
         try:
-            return cls(
-                start_height=_as_int(
+            state = cls(
+                start_height=_as_height(
                     _field(payload, "start_height", "state"), "start_height"
                 ),
                 pending=tuple(
@@ -177,7 +206,11 @@ class WatcherState:
                         _field(payload, "settled", "state"), "settled"
                     )
                 ),
-                last_tip=None if last_tip is None else _as_int(last_tip, "last_tip"),
+                last_tip=(
+                    None if last_tip is None else _as_height(last_tip, "last_tip")
+                ),
             )
         except InvalidTransfer as exc:
             raise InvalidState(f"snapshot holds unusable data: {exc}") from exc
+        _refuse_repeated_keys(state)
+        return state
