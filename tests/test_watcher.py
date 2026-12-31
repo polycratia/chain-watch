@@ -4,7 +4,12 @@ import json
 
 import pytest
 
-from chain_watch import ConfirmationPolicy, DepositWatcher, WatcherState
+from chain_watch import (
+    ConfirmationPolicy,
+    DepositWatcher,
+    InvalidTransfer,
+    WatcherState,
+)
 from scripted_chain import ScriptedChain, pay
 
 
@@ -61,6 +66,43 @@ def test_a_stalled_chain_changes_nothing_at_all():
         assert not watcher.poll()
 
     assert watcher.state == before
+
+
+def test_two_different_transfers_for_one_key_are_refused():
+    chain = ScriptedChain()
+    watcher = DepositWatcher(chain, ["addr-1"], policy=2)
+    chain.mine(pay("tx-a"))
+    assert not watcher.poll()
+    before = watcher.state
+    assert keys(before.pending) == [("tx-a", 0)]
+
+    chain.mine(pay("tx-a", amount="2"))
+
+    with pytest.raises(InvalidTransfer, match="tx-a"):
+        watcher.poll()
+
+    assert watcher.state == before
+
+
+def test_a_conflicting_copy_on_an_unwatched_address_is_refused():
+    chain = ScriptedChain(noisy=True)
+    watcher = DepositWatcher(chain, ["addr-1"], policy=1)
+    before = watcher.state
+    chain.mine(pay("tx-a"), pay("tx-a", address="addr-9"))
+
+    with pytest.raises(InvalidTransfer, match="tx-a"):
+        watcher.poll()
+
+    assert watcher.state == before
+
+
+def test_an_exact_duplicate_in_one_answer_is_confirmed_once():
+    chain = ScriptedChain()
+    watcher = DepositWatcher(chain, ["addr-1"], policy=1)
+    chain.mine(pay("tx-a"), pay("tx-a"))
+
+    assert keys(watcher.poll().confirmed) == [("tx-a", 0)]
+    assert not watcher.poll()
 
 
 def test_each_asset_waits_for_its_own_depth():

@@ -5,7 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from .models import Deposit, DepositKey, Transfer, confirmations_for
+from .models import (
+    Deposit,
+    DepositKey,
+    InvalidTransfer,
+    Transfer,
+    confirmations_for,
+)
 from .policy import ConfirmationPolicy, DepthSpec
 from .source import ChainSource
 from .state import WatcherState
@@ -224,7 +230,11 @@ class DepositWatcher:
         return sorted(asked)
 
     def poll(self) -> PollResult:
-        """Fetch from the source and report what confirmed and what vanished."""
+        """Fetch from the source and report what confirmed and what vanished.
+
+        Raises :class:`InvalidTransfer`, leaving :attr:`state` as it was, if
+        the answer gives one key two different transfers.
+        """
         tip = self._source.tip()
         floor = max(self._start_height, tip.height - self._reorg_depth + 1)
         since_height = self._read_floor(floor)
@@ -235,6 +245,13 @@ class DepositWatcher:
         for transfer in self._source.transfers(
             addresses=self._query_addresses(), since_height=since_height
         ):
+            # Checked before the address filter, which would otherwise hide a
+            # copy that differs by naming an address nobody watches.
+            first = seen.get(transfer.key)
+            if first is not None and first != transfer:
+                raise InvalidTransfer(
+                    f"source gave two different transfers for {transfer.key!r}"
+                )
             if transfer.address not in self._addresses and transfer.key not in held_keys:
                 continue
             seen[transfer.key] = transfer

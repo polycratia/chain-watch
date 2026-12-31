@@ -299,6 +299,8 @@ The watcher guarantees:
 
 - a transfer the source returns on every poll is confirmed once;
 - a source that replays a range it already served changes nothing;
+- an answer that gives one key two different transfers raises
+  `InvalidTransfer` and changes nothing;
 - a key that was reverted may confirm again, but never in the poll that
   reported the revert, so credits and withdrawals of a key strictly alternate
   across polls;
